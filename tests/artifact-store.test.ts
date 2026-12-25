@@ -189,7 +189,9 @@ describe("artifact store", () => {
     const corruptPath = `artifacts/renders/${randomUUID()}/final.mp4`;
     const tempPath = join(directory, "artifacts", "episodes", randomUUID(), "work.bin.tmp");
     const orphanPath = join(directory, "artifacts", "episodes", randomUUID(), "orphan.bin");
-    const goodBytes = Buffer.from("expected");
+    const goodBytes = Buffer.alloc(128 * 1024 + 1, 1);
+    const changedBytes = Buffer.from(goodBytes);
+    changedBytes[changedBytes.length - 1] = 2;
     const base = {
       kind: "render",
       ownerType: "render",
@@ -214,7 +216,7 @@ describe("artifact store", () => {
     mkdirSync(join(directory, corruptPath, ".."), { recursive: true });
     mkdirSync(join(tempPath, ".."), { recursive: true });
     mkdirSync(join(orphanPath, ".."), { recursive: true });
-    writeFileSync(join(directory, corruptPath), "changed", { flag: "wx" });
+    writeFileSync(join(directory, corruptPath), changedBytes, { flag: "wx" });
     writeFileSync(tempPath, "partial", { flag: "wx" });
     writeFileSync(orphanPath, "renamed before metadata commit", { flag: "wx" });
 

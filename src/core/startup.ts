@@ -4,7 +4,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
   renameSync,
   rmSync
@@ -12,7 +11,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { AppError } from "../shared/errors.js";
 import { openDatabase } from "./database.js";
-import { sha256 } from "./artifact-store.js";
+import { fingerprintArtifactFile } from "./artifact-store.js";
 
 export type StartupDataResult =
   | { state: "initialized" | "native"; dataDirectory: string; backupDirectory: null }
@@ -170,8 +169,8 @@ function verifyStaging(directory: string): void {
       if (!existsSync(artifactPath)) {
         throw new AppError("ARTIFACT_CORRUPT", "A migrated artifact is missing", 422);
       }
-      const bytes = readFileSync(artifactPath);
-      if (bytes.byteLength !== record.byte_length || sha256(bytes) !== record.content_hash) {
+      const { byteLength, contentHash } = fingerprintArtifactFile(artifactPath);
+      if (byteLength !== record.byte_length || contentHash !== record.content_hash) {
         throw new AppError("ARTIFACT_CORRUPT", "A migrated artifact failed hash verification", 422);
       }
     }

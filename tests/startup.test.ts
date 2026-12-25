@@ -71,7 +71,7 @@ describe("startup data reconciliation", () => {
   it("checkpoints, copies, verifies, promotes, and backs up legacy data", () => {
     const { native, legacy } = makePaths();
     const artifactId = randomUUID();
-    const bytes = Buffer.from("accepted render bytes");
+    const bytes = Buffer.concat([Buffer.alloc(128 * 1024, 1), Buffer.from("render tail")]);
     const legacyRelativePath = `renders/${randomUUID()}/final.mp4`;
     const relativePath = `artifacts/${legacyRelativePath}`;
     mkdirSync(join(legacy, ...relativePath.split("/").slice(0, -1)), { recursive: true });
