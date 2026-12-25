@@ -2,12 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -197,7 +198,7 @@ export class ArtifactStore {
         mkdirSync(dirname(finalPath), { recursive: true });
         writeExclusiveAndSync(temporaryPath, write.bytes);
         write.validate?.(temporaryPath);
-        const bytes = readFileSync(temporaryPath);
+        const fingerprint = fingerprintArtifactFile(temporaryPath);
         return {
           id: randomUUID(),
           kind: write.kind,
@@ -205,8 +206,7 @@ export class ArtifactStore {
           ownerId: write.ownerId,
           ownerRevision: write.ownerRevision ?? null,
           relativePath: validateOwnedRelativePath(write.relativePath),
-          contentHash: sha256(bytes),
-          byteLength: bytes.byteLength,
+          ...fingerprint,
           producerVersion: write.producerVersion,
           state: "complete" as const,
           createdAt: now
@@ -257,8 +257,9 @@ export class ArtifactStore {
       try {
         const path = this.resolveOwnedPath(artifact.relativePath);
         if (existsSync(path) && statSync(path).isFile()) {
-          const bytes = readFileSync(path);
-          valid = bytes.byteLength === artifact.byteLength && sha256(bytes) === artifact.contentHash;
+          const fingerprint = fingerprintArtifactFile(path, artifact.byteLength);
+          valid = fingerprint !== null && fingerprint.byteLength === artifact.byteLength &&
+            fingerprint.contentHash === artifact.contentHash;
         }
       } catch {
         valid = false;
@@ -320,6 +321,33 @@ export class ArtifactStore {
 
 export function sha256(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+interface ArtifactFingerprint {
+  byteLength: number;
+  contentHash: string;
+}
+
+export function fingerprintArtifactFile(path: string): ArtifactFingerprint;
+export function fingerprintArtifactFile(path: string, expectedByteLength: number): ArtifactFingerprint | null;
+export function fingerprintArtifactFile(path: string, expectedByteLength?: number): ArtifactFingerprint | null {
+  const descriptor = openSync(path, "r");
+  try {
+    if (expectedByteLength !== undefined && fstatSync(descriptor).size !== expectedByteLength) {
+      return null;
+    }
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let byteLength = 0;
+    let bytesRead: number;
+    while ((bytesRead = readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, bytesRead));
+      byteLength += bytesRead;
+    }
+    return { byteLength, contentHash: `sha256:${hash.digest("hex")}` };
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 async function hashFile(
