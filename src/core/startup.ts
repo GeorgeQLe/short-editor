@@ -169,8 +169,9 @@ function verifyStaging(directory: string): void {
       if (!existsSync(artifactPath)) {
         throw new AppError("ARTIFACT_CORRUPT", "A migrated artifact is missing", 422);
       }
-      const { byteLength, contentHash } = fingerprintArtifactFile(artifactPath);
-      if (byteLength !== record.byte_length || contentHash !== record.content_hash) {
+      const fingerprint = fingerprintArtifactFile(artifactPath, record.byte_length);
+      if (fingerprint === null || fingerprint.byteLength !== record.byte_length ||
+          fingerprint.contentHash !== record.content_hash) {
         throw new AppError("ARTIFACT_CORRUPT", "A migrated artifact failed hash verification", 422);
       }
     }

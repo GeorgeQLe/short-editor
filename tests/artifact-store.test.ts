@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -11,11 +12,16 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, describe, expect, it } from "vitest";
-import { ArtifactStore, sha256 } from "../src/core/artifact-store";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ArtifactStore, fingerprintArtifactFile, sha256 } from "../src/core/artifact-store";
 import { openDatabase } from "../src/core/database";
 import { Repository } from "../src/core/repository";
 import { AppError } from "../src/shared/errors";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, readSync: vi.fn(fs.readSync) };
+});
 
 const directories: string[] = [];
 const databases: ReturnType<typeof openDatabase>[] = [];
@@ -178,6 +184,22 @@ describe("artifact store", () => {
       bytes: Buffer.from("must stay contained")
     })).toThrowError(AppError);
     expect(existsSync(join(outside, "escape.vtt"))).toBe(false);
+  });
+
+  it("never reads artifact bytes when their stored length does not match", () => {
+    const { directory } = setup();
+    const path = join(directory, "artifacts", "length-mismatch.mp4");
+    const bytes = Buffer.from("render bytes");
+    writeFileSync(path, bytes);
+    const readSpy = vi.mocked(readSync);
+    readSpy.mockClear();
+    expect(fingerprintArtifactFile(path, bytes.length)).not.toBeNull();
+    expect(readSpy).toHaveBeenCalled();
+    readSpy.mockClear();
+
+    expect(fingerprintArtifactFile(path, bytes.length - 1)).toBeNull();
+    expect(fingerprintArtifactFile(path, bytes.length + 1)).toBeNull();
+    expect(readSpy).not.toHaveBeenCalled();
   });
 
   it("quarantines temporary files and marks missing or hash-mismatched records corrupt", () => {

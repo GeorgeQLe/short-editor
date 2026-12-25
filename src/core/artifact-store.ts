@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -256,8 +257,9 @@ export class ArtifactStore {
       try {
         const path = this.resolveOwnedPath(artifact.relativePath);
         if (existsSync(path) && statSync(path).isFile()) {
-          const { byteLength, contentHash } = fingerprintArtifactFile(path);
-          valid = byteLength === artifact.byteLength && contentHash === artifact.contentHash;
+          const fingerprint = fingerprintArtifactFile(path, artifact.byteLength);
+          valid = fingerprint !== null && fingerprint.byteLength === artifact.byteLength &&
+            fingerprint.contentHash === artifact.contentHash;
         }
       } catch {
         valid = false;
@@ -321,21 +323,31 @@ export function sha256(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-export function fingerprintArtifactFile(path: string): { byteLength: number; contentHash: string } {
-  const hash = createHash("sha256");
-  const buffer = Buffer.allocUnsafe(64 * 1024);
+interface ArtifactFingerprint {
+  byteLength: number;
+  contentHash: string;
+}
+
+export function fingerprintArtifactFile(path: string): ArtifactFingerprint;
+export function fingerprintArtifactFile(path: string, expectedByteLength: number): ArtifactFingerprint | null;
+export function fingerprintArtifactFile(path: string, expectedByteLength?: number): ArtifactFingerprint | null {
   const descriptor = openSync(path, "r");
-  let byteLength = 0;
   try {
+    if (expectedByteLength !== undefined && fstatSync(descriptor).size !== expectedByteLength) {
+      return null;
+    }
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let byteLength = 0;
     let bytesRead: number;
     while ((bytesRead = readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
       hash.update(buffer.subarray(0, bytesRead));
       byteLength += bytesRead;
     }
+    return { byteLength, contentHash: `sha256:${hash.digest("hex")}` };
   } finally {
     closeSync(descriptor);
   }
-  return { byteLength, contentHash: `sha256:${hash.digest("hex")}` };
 }
 
 async function hashFile(
