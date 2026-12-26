@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { extract } from "tar-stream";
 import { expect, it } from "vitest";
 
 const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
@@ -50,9 +51,64 @@ it("checks the complete member before packaging and fingerprints the on-disk arc
       join(root, "scripts/release/verify-model-archive.mjs"), join(output, manifestPath), join(output, archive.name)
     ], { stdio: "pipe" });
     verify();
+    const manifestFile = join(output, manifestPath);
+    writeFileSync(manifestFile, JSON.stringify({ ...manifest, archive: { ...archive, size: archive.size + 1 } }));
+    expect(verify).toThrow(/does not match/);
+    writeFileSync(manifestFile, JSON.stringify(manifest));
     bytes[bytes.length - 1] ^= 1;
     writeFileSync(join(output, archive.name), bytes);
     expect(verify).toThrow(/does not match/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("records every corresponding-source member and the on-disk archive", async () => {
+  const root = mkdtempSync(join(process.cwd(), ".source test #-"));
+  try {
+    const release = join(root, "scripts/release");
+    const inputs = join(root, "build/release-inputs");
+    mkdirSync(release, { recursive: true });
+    mkdirSync(join(inputs, "downloads"), { recursive: true });
+    for (const name of ["package-corresponding-source.mjs", "fingerprint-file.mjs"]) {
+      copyFileSync(join("scripts/release", name), join(release, name));
+    }
+    const expected = [];
+    for (const name of [
+      "ffmpeg-8.1.2.tar.xz", "x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz",
+      "freetype-2.14.1.tar.xz", "harfbuzz-14.2.1.tar.xz"
+    ]) {
+      const data = Buffer.from(name.repeat(20000));
+      writeFileSync(join(inputs, "downloads", name), data);
+      expected.push({ path: "upstream/" + name, size: data.length, sha256: digest(data) });
+    }
+    for (const path of [
+      "docs/release-sources.md", "scripts/release/release-config.sh", "scripts/release/common.sh",
+      "scripts/release/build-ffmpeg-macos-arm64.sh", "scripts/release/pkg-config-static.sh",
+      "scripts/release/smoke-ffmpeg.sh", "resources/licenses/FFmpeg-GPLv2.txt", "resources/licenses/x264-GPLv2.txt"
+    ]) {
+      const data = readFileSync(path);
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), data);
+      expected.push({ path, size: data.length, sha256: digest(data) });
+    }
+    const evidence = JSON.parse(execFileSync(process.execPath, [
+      join(release, "package-corresponding-source.mjs")
+    ], { encoding: "utf8" }));
+    const archive = readFileSync(join(inputs, "release", evidence.name));
+    expect(evidence.size).toBe(archive.length);
+    expect(evidence.sha256).toBe(digest(archive));
+    const tar = extract();
+    tar.end(gunzipSync(archive));
+    let inventory;
+    for await (const entry of tar) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of entry) chunks.push(chunk);
+      if (entry.header.name === "short-editor-ffmpeg-source/SOURCE-MANIFEST.json") {
+        inventory = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      }
+    }
+    expect(inventory.contents).toEqual(expected);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
