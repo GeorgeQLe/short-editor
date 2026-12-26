@@ -2,17 +2,20 @@
 
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { fingerprintFile } from "./fingerprint-file.mjs";
 import opentype from "opentype.js";
 
 const execute = promisify(execFile);
-const root = resolve(new URL("../..", import.meta.url).pathname);
+const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const resourcesRoot = join(root, "resources");
 const modelManifestPath = join(resourcesRoot, "models",
   "faster-whisper-small.en-e0e3c0a.manifest.json");
-const modelManifest = JSON.parse(await readFile(modelManifestPath, "utf8"));
+const manifestBytes = await readFile(modelManifestPath);
+const modelManifest = JSON.parse(manifestBytes.toString("utf8"));
 
 const specs = [
   {
@@ -51,21 +54,19 @@ for (const spec of specs) {
   if (spec.version instanceof Promise) spec.version = await spec.version;
 }
 
-const resources = await Promise.all(specs.map(async (spec) => {
-  const path = join(resourcesRoot, spec.path);
-  const bytes = await readFile(path);
-  const info = await stat(path);
-  return {
+const resources = [];
+for (const spec of specs) {
+  const { size, sha256 } = await fingerprintFile(join(resourcesRoot, spec.path));
+  resources.push({
     id: spec.id,
     version: spec.version,
     path: spec.path,
     licenseEvidence: spec.licenseEvidence,
-    size: info.size,
-    sha256: createHash("sha256").update(bytes).digest("hex")
-  };
-}));
+    size,
+    sha256
+  });
+}
 
-const manifestBytes = await readFile(modelManifestPath);
 const manifest = {
   schemaVersion: 2,
   generatedBy: "scripts/release/generate-runtime-manifest.mjs",
