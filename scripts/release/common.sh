@@ -9,7 +9,19 @@ release_repo_root="$(cd "${release_script_dir}/../.." && pwd)"
 source "${release_script_dir}/release-config.sh"
 
 release_jobs() {
-  sysctl -n hw.logicalcpu 2>/dev/null || echo 4
+  local memory cpus
+  memory="$(sysctl -n hw.memsize 2>/dev/null)" || memory=""
+  # Reserve headroom on 8 GiB hosts and when hardware detection fails.
+  if [[ ! "${memory}" =~ ^[1-9][0-9]*$ ]] || (( memory <= 8589934592 )); then
+    echo 1
+    return
+  fi
+  cpus="$(sysctl -n hw.logicalcpu 2>/dev/null)" || cpus=""
+  if [[ "${cpus}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "${cpus}"
+  else
+    echo 1
+  fi
 }
 sha256_file() {
   shasum -a 256 "$1" | awk '{print $1}'
