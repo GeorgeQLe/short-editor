@@ -14,7 +14,8 @@ Thanks for helping improve SiftCut.
 
 ## Development
 
-SiftCut requires Node.js 22 or newer:
+SiftCut requires Node.js 22.22.2 or newer in the 22.x line, 24.15 or newer in
+the 24.x line, or 26 and newer:
 
 ```bash
 npm ci
