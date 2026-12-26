@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { providerProvenanceSchema, visualCropSampleSchema } from "./contracts.js";
-import { idSchema } from "./validators.js";
+import { idSchema, v1DateTimeSchema } from "./validators.js";
 
 export const PYTHON_WORKER_PROTOCOL_VERSION = "v1" as const;
 export const DEFAULT_WORKER_MAX_FRAME_BYTES = 8 * 1024 * 1024;
@@ -215,7 +215,7 @@ export const workerStatusEventSchema = z.strictObject({
 export const workerHeartbeatEventSchema = z.strictObject({
   ...protocolBase("heartbeat"),
   sequence: z.number().int().nonnegative(),
-  sentAt: z.string().datetime({ offset: true })
+  sentAt: v1DateTimeSchema({ offset: true })
 });
 export const workerProgressEventSchema = z.strictObject({
   ...protocolBase("job.progress"),

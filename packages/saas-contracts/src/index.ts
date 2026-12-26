@@ -1,7 +1,24 @@
 import { z } from "zod";
 
 export const idSchema = z.string().uuid();
-export const utcInstantSchema = z.string().datetime({ offset: true });
+
+/**
+ * Timestamps accepted by the SaaS v1 contract: `Z` or a numeric offset, seconds optional.
+ *
+ * zod 4.6 made seconds mandatory in `z.string().datetime()`. This is the exact pattern
+ * from zod 4.4.3, which also accepts minute precision such as `2026-12-26T10:30Z`. Keeping
+ * it here, instead of deriving it from the installed zod, stops a dependency update
+ * from changing which timestamps are accepted.
+ */
+const V1_DATE = String.raw`(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))`;
+const V1_TIME = String.raw`(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?`;
+
+export const utcInstantSchema = z.string().check(new z.core.$ZodCheckStringFormat({
+  check: "string_format",
+  format: "datetime",
+  pattern: new RegExp(String.raw`^${V1_DATE}T(?:${V1_TIME}(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$`)
+}));
+
 export const roleSchema = z.enum(["owner", "editor", "viewer"]);
 export type OrganizationRole = z.infer<typeof roleSchema>;
 

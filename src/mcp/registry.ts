@@ -484,6 +484,22 @@ export const MCP_TOOL_INVENTORY: readonly McpToolDefinition[] = Object.freeze([
 
 export const MCP_TOOL_NAMES = Object.freeze(MCP_TOOL_INVENTORY.map(({ name }) => name));
 
+/**
+ * Keeps the published tool schemas in the form they were frozen in.
+ *
+ * zod 4.6 writes a plain nullable value as `"type": ["string", "null"]`; the published
+ * artifacts spell the same thing as `"anyOf": [{ "type": "string" }, { "type": "null" }]`.
+ * Our schemas never produced a `type` array before that, so every one is expanded.
+ */
+export function expandTypeUnions(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(expandTypeUnions);
+  if (node === null || typeof node !== "object") return node;
+  return Object.fromEntries(Object.entries(node).map(([key, value]) =>
+    key === "type" && Array.isArray(value)
+      ? ["anyOf", value.map((type: unknown) => ({ type }))]
+      : [key, expandTypeUnions(value)]));
+}
+
 export function serializeMcpToolInventory(): string {
   const artifact = MCP_TOOL_INVENTORY
     .map((tool) => ({
@@ -491,16 +507,16 @@ export function serializeMcpToolInventory(): string {
       description: tool.description,
       annotations: tool.annotations,
       http: tool.http,
-      inputSchema: z.toJSONSchema(tool.inputSchema, {
+      inputSchema: expandTypeUnions(z.toJSONSchema(tool.inputSchema, {
         target: "draft-07",
         io: "input",
         unrepresentable: "any"
-      }),
-      outputSchema: z.toJSONSchema(tool.outputSchema, {
+      })),
+      outputSchema: expandTypeUnions(z.toJSONSchema(tool.outputSchema, {
         target: "draft-07",
         io: "output",
         unrepresentable: "any"
-      })
+      }))
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
   return `${JSON.stringify(artifact, null, 2)}\n`;
@@ -680,8 +696,8 @@ export function serializeMcpV2ToolInventory(): string {
     name: tool.name,
     description: tool.description,
     annotations: tool.annotations,
-    inputSchema: z.toJSONSchema(tool.inputSchema, { io: "input", unrepresentable: "any" }),
-    outputSchema: z.toJSONSchema(tool.outputSchema, { io: "output", unrepresentable: "any" })
+    inputSchema: expandTypeUnions(z.toJSONSchema(tool.inputSchema, { io: "input", unrepresentable: "any" })),
+    outputSchema: expandTypeUnions(z.toJSONSchema(tool.outputSchema, { io: "output", unrepresentable: "any" }))
   })).sort((left, right) => left.name.localeCompare(right.name));
   return `${JSON.stringify(serialized, null, 2)}\n`;
 }

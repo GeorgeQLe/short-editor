@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   createMcpServer,
+  expandTypeUnions,
   executeMcpHttpTool,
   MCP_TOOL_INVENTORY,
   MCP_TOOL_NAMES
@@ -81,6 +82,63 @@ describe("authoritative MCP registry", () => {
       Array<{ name: string }>;
     expect(artifact).toHaveLength(45);
     expect(artifact.map(({ name }) => name)).toEqual(expectedNames);
+  });
+});
+
+describe("frozen v1 schema compatibility", () => {
+  const entryId = "00000000-0000-4000-8000-000000000001";
+  const accepted = [
+    "2026-12-26T10:30Z", "2026-12-26T10:30:15Z", "2026-12-26T10:30:15.123Z", "2024-02-29T00:00Z"
+  ];
+  const rejected = [
+    "2026-12-26T10:30", "2026-12-26T10:30+05:30", "2026-12-26T24:00Z", "2026-02-29T10:30Z",
+    "2026-12-26 10:30Z", "2026-12-26"
+  ];
+
+  it("accepts at runtime exactly the instants the published schedule.move schema allows", async () => {
+    const published = (JSON.parse(await readFile("docs/mcp-v1-tools.json", "utf8")) as Array<{
+      name: string;
+      inputSchema: { properties: Record<string, { pattern: string }> };
+    }>).find(({ name }) => name === "schedule.move")!.inputSchema.properties.publishAt!.pattern;
+    const requests: unknown[] = [];
+    const server = createMcpServer({
+      coreUrl: "http://core.test/v1",
+      fetch: async (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)).publishAt);
+        return new Response("{}", { status: 500 });
+      }
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "mcp-contract-test", version: "1" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const live = (await client.listTools()).tools.find(({ name }) => name === "schedule.move")!;
+      expect(live.inputSchema.properties!.publishAt).toMatchObject({ pattern: published });
+      for (const publishAt of [...accepted, ...rejected]) {
+        expect(new RegExp(published).test(publishAt), publishAt).toBe(accepted.includes(publishAt));
+        await client.callTool({
+          name: "schedule.move", arguments: { entryId, expectedRevision: 1, publishAt }
+        });
+      }
+      expect(requests).toEqual(accepted);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it("expands type arrays without touching other keywords", () => {
+    expect(expandTypeUnions({
+      type: "object",
+      properties: { type: { type: ["string", "null"] }, kind: { enum: ["a", null] } },
+      required: ["type"]
+    })).toEqual({
+      type: "object",
+      properties: {
+        type: { anyOf: [{ type: "string" }, { type: "null" }] }, kind: { enum: ["a", null] }
+      },
+      required: ["type"]
+    });
   });
 });
 
