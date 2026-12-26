@@ -2,13 +2,15 @@
 
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
+import { fileURLToPath } from "node:url";
 import tar from "tar-stream";
+import { fingerprintFile } from "./fingerprint-file.mjs";
 
-const root = resolve(dirname(new URL(import.meta.url).pathname), "../..");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const downloads = join(root, "build/release-inputs/downloads");
 const output = join(root, "build/release-inputs/release");
 const archiveName = "short-editor-ffmpeg-8.1.2-corresponding-source.tar.gz";
@@ -32,13 +34,7 @@ for (const path of [
 await mkdir(output, { recursive: true });
 const contents = [];
 for (const input of inputPaths) {
-  const info = await stat(input.source);
-  const bytes = await readFile(input.source);
-  contents.push({
-    ...input,
-    size: info.size,
-    sha256: createHash("sha256").update(bytes).digest("hex")
-  });
+  contents.push({ ...input, ...await fingerprintFile(input.source) });
 }
 const sourceManifest = Buffer.from(`${JSON.stringify({
   schemaVersion: 1,
@@ -80,12 +76,7 @@ for (const entry of entries) {
 pack.finalize();
 await writing;
 await rename(partial, destination);
-const archiveBytes = await readFile(destination);
-const evidence = {
-  name: basename(destination),
-  size: archiveBytes.length,
-  sha256: createHash("sha256").update(archiveBytes).digest("hex")
-};
+const evidence = { name: basename(destination), ...await fingerprintFile(destination) };
 await writeFile(
   join(output, `${archiveName}.json`),
   `${JSON.stringify(evidence, null, 2)}\n`

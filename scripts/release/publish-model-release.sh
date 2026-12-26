@@ -13,16 +13,7 @@ manifest="${release_directory}/${MODEL_MANIFEST_NAME}"
 
 test -f "${archive}"
 test -f "${manifest}"
-node -e '
-  const fs = require("node:fs");
-  const crypto = require("node:crypto");
-  const manifest = JSON.parse(fs.readFileSync(process.argv[1]));
-  const bytes = fs.readFileSync(process.argv[2]);
-  const digest = crypto.createHash("sha256").update(bytes).digest("hex");
-  if (bytes.length !== manifest.archive.size || digest !== manifest.archive.sha256) {
-    throw new Error("Staged model archive does not match its manifest");
-  }
-' "${manifest}" "${archive}"
+node "${script_dir}/verify-model-archive.mjs" "${manifest}" "${archive}"
 
 visibility="$(gh repo view "${release_repository}" --json visibility --jq .visibility)"
 if [[ "${visibility}" != "PUBLIC" ]]; then
