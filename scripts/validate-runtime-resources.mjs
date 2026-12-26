@@ -7,6 +7,7 @@ import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { scanFile } from "./release/fingerprint-file.mjs";
 
 const execute = promisify(execFile);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,13 +55,13 @@ for (const resource of manifest.resources ?? []) {
       failures.push(`${resource.id}: expected a file at ${resource.path}`);
       continue;
     }
-    const bytes = await readFile(path);
-    const actual = createHash("sha256").update(bytes).digest("hex");
-    if (actual !== resource.sha256) failures.push(`${resource.id}: checksum mismatch`);
-    if (info.size !== resource.size) failures.push(`${resource.id}: size mismatch`);
-    if (resource.path.startsWith("bin/") || resource.id === "python-worker") {
+    const binary = resource.path.startsWith("bin/") || resource.id === "python-worker";
+    const { size, sha256, matches } = await scanFile(path, binary ? forbidden : []);
+    if (sha256 !== resource.sha256) failures.push(`${resource.id}: checksum mismatch`);
+    if (info.size !== resource.size || size !== resource.size) failures.push(`${resource.id}: size mismatch`);
+    if (binary) {
       if ((info.mode & 0o111) === 0) failures.push(`${resource.id}: executable bit is missing`);
-      await validateMachO(resource.id, path, bytes);
+      await validateMachO(resource.id, path, matches);
     }
   } catch (error) {
     failures.push(`${resource.id}: ${error instanceof Error ? error.message : "resource missing"}`);
@@ -113,8 +114,8 @@ if (process.platform === "darwin") {
   ]);
   const sqliteBinding = join(root, "node_modules/better-sqlite3/build/Release/better_sqlite3.node");
   try {
-    const bytes = await readFile(sqliteBinding);
-    await validateMachO("better-sqlite3", sqliteBinding, bytes);
+    const { matches } = await scanFile(sqliteBinding, forbidden, { checksum: false });
+    await validateMachO("better-sqlite3", sqliteBinding, matches);
   } catch (error) {
     failures.push(`better-sqlite3: ${
       error instanceof Error ? error.message : "arm64 binding is missing"
@@ -133,7 +134,7 @@ if (failures.length) {
   );
 }
 
-async function validateMachO(id, path, bytes) {
+async function validateMachO(id, path, matches) {
   const type = await execute("file", [path]);
   if (!/Mach-O 64-bit.*arm64/.test(type.stdout)) failures.push(`${id}: binary is not arm64 Mach-O`);
   const dependencies = await execute("otool", ["-L", path]);
@@ -148,8 +149,8 @@ async function validateMachO(id, path, bytes) {
       !dependency.startsWith("@executable_path/")
     ) failures.push(`${id}: non-system Mach-O dependency ${dependency}`);
   }
-  for (const pattern of forbidden) {
-    if (bytes.includes(pattern)) failures.push(`${id}: contains forbidden developer or credential path`);
+  for (const matched of matches) {
+    if (matched) failures.push(`${id}: contains forbidden developer or credential path`);
   }
 }
 
