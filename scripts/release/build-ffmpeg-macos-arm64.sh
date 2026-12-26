@@ -5,6 +5,7 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=common.sh
 source "${script_dir}/common.sh"
 require_arm64_macos
+build_jobs="$(release_jobs)"
 
 release_work_root="${SHORT_EDITOR_RELEASE_WORK:-${release_repo_root}/build/release-inputs}"
 release_downloads="${release_work_root}/downloads"
@@ -51,7 +52,7 @@ pushd "${release_sources}/x264-${X264_REVISION}" >/dev/null
   --disable-opencl \
   --extra-cflags="${third_party_cflags}" \
   --extra-ldflags="${release_ldflags}"
-make -j"$(release_jobs)"
+make -j"${build_jobs}"
 make install
 popd >/dev/null
 
@@ -67,7 +68,7 @@ pushd "${release_sources}/freetype-${FREETYPE_VERSION}" >/dev/null
   --without-zlib \
   CFLAGS="${third_party_cflags}" \
   LDFLAGS="${release_ldflags}"
-make -j"$(release_jobs)"
+make -j"${build_jobs}"
 make install
 popd >/dev/null
 
@@ -89,7 +90,7 @@ cmake -S "${release_sources}/harfbuzz-${HARFBUZZ_VERSION}" \
   -DHB_HAVE_GRAPHITE2=OFF \
   -DHB_HAVE_ICU=OFF
 cmake --build "${release_sources}/harfbuzz-${HARFBUZZ_VERSION}/build-static" \
-  --parallel "$(release_jobs)"
+  --parallel "${build_jobs}"
 cmake --install "${release_sources}/harfbuzz-${HARFBUZZ_VERSION}/build-static"
 
 pushd "${release_sources}/ffmpeg-${FFMPEG_VERSION}" >/dev/null
@@ -143,7 +144,7 @@ pushd "${release_sources}/ffmpeg-${FFMPEG_VERSION}" >/dev/null
   --enable-filter=afade,aformat,amix,anull,anullsrc,aresample,asetrate,asetpts,asplit,atrim,color,concat,crop,drawtext,fade,format,fps,null,overlay,pad,scale,setpts,sine,split,trim,volume \
   --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox
 sed -i '' "s#${release_work_root}#.#g" config.h ffbuild/config.mak
-make -j"$(release_jobs)"
+make -j"${build_jobs}"
 install -m 0755 ffmpeg "${release_output}/ffmpeg"
 install -m 0755 ffprobe "${release_output}/ffprobe"
 popd >/dev/null

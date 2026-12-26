@@ -19,6 +19,9 @@ link x264. Release archives must include the notices in `resources/licenses`.
   `a54a5d8e9380a41fbb762ce367bcbf7704792dfca0d93f1bbca86c5a57902e0e`.
 
 Run `scripts/release/build-ffmpeg-macos-arm64.sh` on native Apple Silicon.
+The build uses one compile job on machines with 8 GiB of memory or less
+and when hardware detection fails. On larger machines it uses the logical CPU
+count. The same limit applies to x264, FreeType, HarfBuzz and FFmpeg.
 The script verifies downloads before extraction, records all configure flags in
 source control, builds only static third-party libraries, and rejects Homebrew
 or developer-workspace paths in the final Mach-O files.
