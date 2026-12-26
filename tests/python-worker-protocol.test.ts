@@ -7,6 +7,7 @@ import {
   pythonWorkerJobSchema,
   workerOperationKinds
 } from "../src/shared/domain";
+import { workerHeartbeatEventSchema } from "../src/shared/python-worker-protocol";
 
 describe("Python worker v1 protocol", () => {
   it("defines strict, credential-free discriminated operations", () => {
@@ -36,6 +37,16 @@ describe("Python worker v1 protocol", () => {
       ...jobs[3],
       options: { nested: { apiKey: "secret" } }
     }).success).toBe(false);
+  });
+
+  it("accepts heartbeat times with optional seconds and a Z or numeric offset", () => {
+    const { sentAt } = workerHeartbeatEventSchema.shape;
+    for (const value of ["2026-12-26T10:30Z", "2026-12-26T10:30+05:30", "2026-12-26T10:30:15.5-08:00"]) {
+      expect(sentAt.safeParse(value).success, value).toBe(true);
+    }
+    for (const value of ["2026-12-26T10:30", "2026-12-26T10:30+0530", "2026-12-26"]) {
+      expect(sentAt.safeParse(value).success, value).toBe(false);
+    }
   });
 
   it("rejects mismatched versions, unknown fields, and partial messages", () => {

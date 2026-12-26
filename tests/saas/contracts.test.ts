@@ -5,7 +5,8 @@ import {
   createUploadInputSchema,
   deleteProjectInputSchema,
   jobEnvelopeSchema,
-  saasErrorCodes
+  saasErrorCodes,
+  utcInstantSchema
 } from "../../packages/saas-contracts/src/index.js";
 
 const USER_ID = "00000000-0000-4000-8000-000000000001";
@@ -26,6 +27,15 @@ describe("SaaS contracts", () => {
       role: "admin",
       sessionId: "sess_1"
     })).toThrow();
+  });
+
+  it("accepts timestamps with optional seconds and a Z or numeric offset", () => {
+    for (const value of ["2026-12-26T10:30Z", "2026-12-26T10:30+05:30", "2026-12-26T10:30:15.5-08:00"]) {
+      expect(utcInstantSchema.safeParse(value).success, value).toBe(true);
+    }
+    for (const value of ["2026-12-26T10:30", "2026-12-26T10:30+0530", "2026-12-26"]) {
+      expect(utcInstantSchema.safeParse(value).success, value).toBe(false);
+    }
   });
 
   it("supports 20 GB uploads and rejects invalid checksums", () => {
