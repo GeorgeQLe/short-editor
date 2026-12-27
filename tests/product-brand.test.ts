@@ -20,6 +20,18 @@ describe("product brand", () => {
     );
   });
 
+  it("declares the same minimum macOS version as the bundled native tools", () => {
+    const packageJson = JSON.parse(readFileSync("package.json", "utf8")) as {
+      build: { mac: { minimumSystemVersion: string } };
+    };
+    // Becomes LSMinimumSystemVersion, which takes a macOS version, not a Darwin kernel version.
+    const { minimumSystemVersion } = packageJson.build.mac;
+    expect(readFileSync("scripts/release/build-ffmpeg-macos-arm64.sh", "utf8"))
+      .toContain(`MACOSX_DEPLOYMENT_TARGET="${minimumSystemVersion}"`);
+    expect(readFileSync("README.md", "utf8"))
+      .toContain(`macOS ${Number.parseInt(minimumSystemVersion, 10)} or newer`);
+  });
+
   it("ships a valid 1024px PNG master for macOS packaging", () => {
     const iconPath = "resources/branding/siftcut-app-icon-1024.png";
     const vectorMasterPath =

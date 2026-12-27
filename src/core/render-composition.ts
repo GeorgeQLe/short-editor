@@ -172,8 +172,11 @@ export function buildRenderGraph(
   buildAudioGraph(snapshot, lines);
   const script = `${lines.join(";\n")}\n`;
   const graphHash = `sha256:${createHash("sha256").update(script).digest("hex")}`;
+  // Current FFmpeg reads a filter graph from a file with the slash option.
+  // Keep the legacy spelling for versioned older installations.
+  const major = Number.parseInt(snapshot.dependencyVersions.ffmpeg ?? "", 10);
   const outputArgs = [
-    "-/filter_complex", filterScriptPath,
+    major < 7 ? "-filter_complex_script" : "-/filter_complex", filterScriptPath,
     "-map", "[vout]",
     "-map", "[aout]",
     "-c:v", "libx264",
