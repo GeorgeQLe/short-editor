@@ -167,7 +167,7 @@
         }
       ],
       "category": "public.app-category.video",
-      "minimumSystemVersion": "23.0.0",
+      "minimumSystemVersion": "14.0",
       "hardenedRuntime": true,
       "gatekeeperAssess": false
     },
