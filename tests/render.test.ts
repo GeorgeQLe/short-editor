@@ -319,10 +319,10 @@ describe("explicit FFmpeg render contracts and graph", () => {
 describe.runIf(Boolean(process.env.CI_REAL_MEDIA) || process.platform !== "win32")(
   "real FFmpeg composition",
   () => {
-    it("renders the news split with related media, source audio, topic, and captions", () => {
+    it("renders the news split with related media, source audio, topic, and captions", ({ skip }) => {
       if (!execFileSync("ffmpeg", ["-hide_banner", "-filters"], {
         encoding: "utf8"
-      }).includes(" drawtext ")) return;
+      }).includes(" drawtext ")) skip("This FFmpeg build lacks the drawtext filter");
       const directory = mkdtempSync(join(tmpdir(), "short-editor-news-render-"));
       directories.push(directory);
       const sourcePath = join(directory, "source.mp4");
@@ -502,14 +502,10 @@ describe.runIf(Boolean(process.env.CI_REAL_MEDIA) || process.platform !== "win32
       const payload = repository.db.prepare(
         "SELECT payload_json FROM jobs WHERE id=?"
       ).get(started.job.id) as { payload_json: string };
-      try {
-        await new CompositionRenderer(repository, store, jobs, captions).render(
-          started.job,
-          JSON.parse(payload.payload_json)
-        );
-      } catch (error) {
-        throw error;
-      }
+      await new CompositionRenderer(repository, store, jobs, captions).render(
+        started.job,
+        JSON.parse(payload.payload_json)
+      );
       const completed = repository.getRender(started.render.id);
       expect(completed).toMatchObject({
         state: "succeeded",

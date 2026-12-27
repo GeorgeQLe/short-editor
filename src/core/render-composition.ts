@@ -173,7 +173,7 @@ export function buildRenderGraph(
   const script = `${lines.join(";\n")}\n`;
   const graphHash = `sha256:${createHash("sha256").update(script).digest("hex")}`;
   const outputArgs = [
-    "-filter_complex_script", filterScriptPath,
+    "-/filter_complex", filterScriptPath,
     "-map", "[vout]",
     "-map", "[aout]",
     "-c:v", "libx264",
