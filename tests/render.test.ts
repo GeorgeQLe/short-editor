@@ -267,6 +267,15 @@ describe("explicit FFmpeg render contracts and graph", () => {
     expect(graph.script).toContain("color=c=#000000:s=1080x1920");
   });
 
+  it.each(["6.0", "8.1.2", "N-129349"])("loads a graph file with FFmpeg %s", (version) => {
+    const snapshot = graphSnapshot(1);
+    snapshot.dependencyVersions = { ...snapshot.dependencyVersions, ffmpeg: version };
+    const graph = buildRenderGraph(snapshot, "/tmp/a b", "/tmp/out.mp4", "/tmp/fonts");
+    expect(graph.outputArgs.slice(0, 2)).toEqual([
+      version === "6.0" ? "-filter_complex_script" : "-/filter_complex", "/tmp/a b"
+    ]);
+  });
+
   it.each(["hook", "lower_third", "end_card"] as const)(
     "builds the fixed %s motion preset deterministically at bounded timings",
     (preset) => {
