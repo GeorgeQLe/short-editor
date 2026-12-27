@@ -107,7 +107,7 @@ type FindingDefinition = Omit<RenderPreflightFinding, "code" | "details">;
 export const renderPreflightFindingRegistry = {
   SHORT_NOT_APPROVED: definition("error", "approval", "The Short revision is not approved.", "Approve this exact Short revision before rendering."),
   SOURCE_MISSING: definition("error", "source", "The Episode source is unavailable.", "Relink or restore the Episode source."),
-  SOURCE_CHANGED: definition("error", "source", "The Episode source no longer matches its inventoried identity.", "Re-import or explicitly relink the source before rendering."),
+  SOURCE_CHANGED: definition("error", "source", "The Episode source no longer matches its inventoried identity.", "Restore the original file and import it again, or import the new version under a different file name."),
   SOURCE_PROBE_FAILED: definition("error", "source", "The Episode source could not be inspected.", "Verify that the source is readable and contains supported media."),
   SOURCE_VIDEO_STREAM_MISSING: definition("error", "source", "The Episode source has no supported video stream.", "Select a source containing a supported video stream."),
   SOURCE_VIDEO_STREAM_UNSUPPORTED: definition("error", "source", "The Episode video stream is unsupported.", "Use the guaranteed H.264 input format."),

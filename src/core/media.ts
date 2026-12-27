@@ -291,6 +291,7 @@ export class MediaService {
 
     const byPath = ignoreKnownPath ? undefined : this.repository.findEpisodeByCanonicalPath(canonicalPath);
     if (byPath) {
+      await this.verifyKnownSource(byPath, sourcePath, before);
       return {
         submittedPath: input, sourcePath, canonicalPath, fileSize: before.size,
         modifiedAtMs: Math.round(before.mtimeMs), fingerprint: byPath.fingerprint,
@@ -310,6 +311,33 @@ export class MediaService {
       submittedPath: input, sourcePath, canonicalPath, fileSize: before.size,
       modifiedAtMs: Math.round(before.mtimeMs), fingerprint, probe, contentHash: null
     };
+  }
+
+  /**
+   * Transcripts, candidates, and Shorts are timed against the imported bytes, so different bytes at a
+   * known path must not be reported as the existing Episode. A changed timestamp alone is accepted
+   * once the full content hash still matches.
+   */
+  private async verifyKnownSource(
+    episode: Episode,
+    sourcePath: string,
+    state: { size: number; mtimeMs: number }
+  ): Promise<void> {
+    const modifiedAtMs = Math.round(state.mtimeMs);
+    if (state.size === episode.fileSize && modifiedAtMs === episode.modifiedAtMs) return;
+    const matchesSamples = state.size === episode.fileSize &&
+      await quickFingerprint(sourcePath, state.size) === episode.fingerprint;
+    if (matchesSamples && episode.contentHash === null) return;
+    if (!matchesSamples ||
+        await hashStableFile(sourcePath, state.size, modifiedAtMs) !== episode.contentHash) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "The file at this path changed after it was imported; restore the original, " +
+          "or import the new version under a different file name",
+        422
+      );
+    }
+    this.repository.updateEpisodeMedia(episode.id, { modifiedAtMs });
   }
 
   private async finalizeIdentity(source: InspectedSource) {
