@@ -50,6 +50,8 @@ export interface AnalysisCandidateGenerationContext {
 
 const hookTerms = /\b(here'?s|why|how|secret|mistake|never|always|most|best|worst|imagine|surprising|truth)\b/i;
 const payoffTerms = /\b(therefore|so that|the result|which means|because|finally|lesson|takeaway)\b/i;
+const contrastTerms = /\b(but|instead|actually)\b/i;
+const SEMANTIC_DUPLICATE_JACCARD = 0.88;
 const componentOrder: Array<keyof ClipCandidate["scores"]> = [
   "hook", "coherence", "payoff", "independence", "delivery", "visualActivity"
 ];
@@ -68,7 +70,7 @@ export function generateCandidates(
   const requestedCount = Math.min(10, Math.max(5, context.count ?? 8));
   const rejections = { duration: 0, quality: 0, overlap: 0, semanticDuplication: 0 };
   let eligibleWindowCount = 0;
-  let proposals: ClipCandidate[] = [];
+  const proposals: ClipCandidate[] = [];
 
   if (context.mode === "analysis") {
     for (const highlight of context.highlights) {
@@ -88,24 +90,7 @@ export function generateCandidates(
       else rejections.quality++;
     }
   } else {
-    for (let start = 0; start < context.segments.length; start++) {
-      for (let end = start; end < context.segments.length; end++) {
-        const selected = context.segments.slice(start, end + 1);
-        const duration = selected.at(-1)!.endMs - selected[0]!.startMs;
-        if (duration < CANDIDATE_MIN_DURATION_MS) {
-          rejections.duration++;
-          continue;
-        }
-        if (duration > CANDIDATE_MAX_DURATION_MS) {
-          rejections.duration += context.segments.length - end;
-          break;
-        }
-        eligibleWindowCount++;
-        const proposal = scoreHeuristicWindow(context, selected);
-        if (passesQuality(proposal)) proposals.push(proposal);
-        else rejections.quality++;
-      }
-    }
+    return generateHeuristicCandidates(context, requestedCount);
   }
 
   proposals.sort(compareCandidates);
@@ -123,7 +108,17 @@ export function generateCandidates(
       duplicateGroup: duplicateGroupFor(sorted)
     };
   }).sort(compareCandidates);
-  const candidates = representatives.slice(0, requestedCount);
+  return withDiagnostic(
+    representatives.slice(0, requestedCount), requestedCount, eligibleWindowCount, rejections
+  );
+}
+
+function withDiagnostic(
+  candidates: ClipCandidate[],
+  requestedCount: number,
+  eligibleWindowCount: number,
+  rejections: { duration: number; quality: number; overlap: number; semanticDuplication: number }
+): { candidates: ClipCandidate[]; diagnostic: CandidateGenerationDiagnostic } {
   const diagnostic: CandidateGenerationDiagnostic = candidates.length >= CANDIDATE_MINIMUM_COUNT
     ? { sufficient: true, requestedCount, generatedCount: candidates.length }
     : {
@@ -138,24 +133,198 @@ export function generateCandidates(
   return { candidates, diagnostic };
 }
 
-function scoreHeuristicWindow(
+interface WindowProposal {
+  start: number;
+  end: number;
+  startMs: number;
+  endMs: number;
+  scores: ClipCandidate["scores"];
+  score: number;
+  /** Distinct normalized tokens in the window. */
+  tokenCount: number;
+  /** Offset of this window's token bitmap in the shared signature array. */
+  signature: number;
+}
+
+const SIGNATURE_WORDS = 8;
+
+/**
+ * Scores every segment window from per-segment facts, and only builds transcripts for the clusters
+ * that are returned. Selection is identical to scoring and comparing full transcripts pairwise.
+ */
+function generateHeuristicCandidates(
   context: CandidateGenerationContext,
-  segments: TranscriptSegment[]
-): ClipCandidate {
-  const text = segments.map((segment) => segment.text.trim()).join(" ");
-  const first = segments[0]!.text;
-  const last = segments.at(-1)!.text;
-  const words = text.split(/\s+/).filter(Boolean);
-  const durationSeconds = (segments.at(-1)!.endMs - segments[0]!.startMs) / 1000;
-  const wordsPerMinute = words.length / durationSeconds * 60;
-  const hook = clamp(0.3 + (hookTerms.test(first) ? 0.45 : 0) + (/[?!]/.test(first) ? 0.15 : 0));
-  const coherence = clamp(0.45 + (/[.!?]$/.test(last.trim()) ? 0.3 : 0) + (segments.length >= 2 ? 0.15 : 0));
-  const payoff = clamp(0.3 + (payoffTerms.test(text) ? 0.45 : 0) + (/\b(but|instead|actually)\b/i.test(text) ? 0.15 : 0));
-  const independence = clamp(0.75 - (/^(and|but|so|it|they|this)\b/i.test(first.trim()) ? 0.35 : 0));
-  const delivery = clamp(1 - Math.abs(wordsPerMinute - 155) / 220);
-  const visualActivity = 0.5;
-  const scores = { hook, coherence, payoff, independence, delivery, visualActivity };
-  return candidateFromSegments(context, segments, scores);
+  requestedCount: number
+): { candidates: ClipCandidate[]; diagnostic: CandidateGenerationDiagnostic } {
+  const { segments } = context;
+  const rejections = { duration: 0, quality: 0, overlap: 0, semanticDuplication: 0 };
+  let eligibleWindowCount = 0;
+
+  const vocabulary = new Map<string, number>();
+  const facts = segments.map((segment) => {
+    const text = segment.text.trim();
+    const tokens = normalizedTokens(text).map((token) => {
+      let id = vocabulary.get(token);
+      if (id === undefined) vocabulary.set(token, id = vocabulary.size);
+      return id;
+    });
+    return {
+      text,
+      tokens,
+      words: text.split(/\s+/).filter(Boolean).length,
+      hook: clamp(0.3 + (hookTerms.test(segment.text) ? 0.45 : 0)
+        + (/[?!]/.test(segment.text) ? 0.15 : 0)),
+      independence: clamp(0.75 - (/^(and|but|so|it|they|this)\b/i.test(text) ? 0.35 : 0)),
+      endsSentence: /[.!?]$/.test(text)
+    };
+  });
+  // Two-word payoff phrases can straddle one segment boundary, so each join is tested as well.
+  const payoffFrom = nextMatches(facts.map(({ text }) => payoffTerms.test(text)));
+  const payoffJoinFrom = nextMatches(facts.map(({ text }, index) =>
+    index + 1 < facts.length && payoffTerms.test(`${text} ${facts[index + 1]!.text}`)
+  ));
+  const contrastFrom = nextMatches(facts.map(({ text }) => contrastTerms.test(text)));
+
+  const proposals: WindowProposal[] = [];
+  const signatures: number[] = [];
+  const seenInWindow = new Int32Array(vocabulary.size).fill(-1);
+  const bitmap = new Int32Array(SIGNATURE_WORDS);
+  for (let start = 0; start < segments.length; start++) {
+    let words = 0;
+    let tokenCount = 0;
+    bitmap.fill(0);
+    for (let end = start; end < segments.length; end++) {
+      const fact = facts[end]!;
+      words += fact.words;
+      for (const token of fact.tokens) {
+        if (seenInWindow[token] === start) continue;
+        seenInWindow[token] = start;
+        tokenCount++;
+        const bit = token % (SIGNATURE_WORDS * 32);
+        bitmap[bit >> 5]! |= 1 << (bit & 31);
+      }
+      const duration = segments[end]!.endMs - segments[start]!.startMs;
+      if (duration < CANDIDATE_MIN_DURATION_MS) {
+        rejections.duration++;
+        continue;
+      }
+      if (duration > CANDIDATE_MAX_DURATION_MS) {
+        rejections.duration += segments.length - end;
+        break;
+      }
+      eligibleWindowCount++;
+      const wordsPerMinute = words / (duration / 1000) * 60;
+      const hasPayoff = payoffFrom[start]! <= end || payoffJoinFrom[start]! < end;
+      const scores = {
+        hook: facts[start]!.hook,
+        coherence: clamp(0.45 + (fact.endsSentence ? 0.3 : 0) + (end > start ? 0.15 : 0)),
+        payoff: clamp(0.3 + (hasPayoff ? 0.45 : 0) + (contrastFrom[start]! <= end ? 0.15 : 0)),
+        independence: facts[start]!.independence,
+        delivery: clamp(1 - Math.abs(wordsPerMinute - 155) / 220),
+        visualActivity: 0.5
+      };
+      const score = aggregateScore(scores);
+      if (!passesQuality({ score, scores })) {
+        rejections.quality++;
+        continue;
+      }
+      proposals.push({
+        start, end, scores, score, tokenCount,
+        startMs: segments[start]!.startMs, endMs: segments[end]!.endMs,
+        signature: signatures.length
+      });
+      for (const word of bitmap) signatures.push(word);
+    }
+  }
+
+  const transcriptOf = ({ start, end }: WindowProposal) => normalizeWhitespace(
+    facts.slice(start, end + 1).map(({ text }) => text).join(" ")
+  );
+  proposals.sort((a, b) => compareRanking(a, b)
+    || lexicalCompare(transcriptOf(a).toLowerCase(), transcriptOf(b).toLowerCase()));
+
+  const signatureWords = Int32Array.from(signatures);
+  const tokensOf = ({ start, end }: WindowProposal) => {
+    const tokens = new Set<number>();
+    for (let index = start; index <= end; index++) {
+      for (const token of facts[index]!.tokens) tokens.add(token);
+    }
+    return tokens;
+  };
+  const clusters: Array<{ representative: WindowProposal; tokens: Set<number>; members: WindowProposal[] }> = [];
+  for (const proposal of proposals) {
+    let proposalTokens: Set<number> | undefined;
+    const cluster = clusters.find(({ representative, tokens }) => {
+      if (intersectionRatio(representative, proposal) > 0.35) return true;
+      if (!mayBeSemanticDuplicate(representative, proposal, signatureWords)) return false;
+      proposalTokens ??= tokensOf(proposal);
+      let intersection = 0;
+      for (const token of tokens) if (proposalTokens.has(token)) intersection++;
+      return tokenJaccard(tokens.size, proposalTokens.size, intersection) >= SEMANTIC_DUPLICATE_JACCARD;
+    });
+    if (cluster) cluster.members.push(proposal);
+    else clusters.push({ representative: proposal, tokens: tokensOf(proposal), members: [proposal] });
+  }
+
+  for (const { representative, members } of clusters) {
+    let temporalDuplicates = 0;
+    for (let index = 1; index < members.length; index++) {
+      if (intersectionRatio(representative, members[index]!) > 0.35) temporalDuplicates++;
+    }
+    rejections.overlap += temporalDuplicates;
+    rejections.semanticDuplication += members.length - 1 - temporalDuplicates;
+  }
+  const candidates = clusters.slice(0, requestedCount).map(({ representative, members }) => ({
+    ...candidateFromSegments(
+      context, segments.slice(representative.start, representative.end + 1), representative.scores
+    ),
+    duplicateGroup: duplicateGroupFor(members.map((member) => ({ transcript: transcriptOf(member) })))
+  }));
+  return withDiagnostic(candidates, requestedCount, eligibleWindowCount, rejections);
+}
+
+/** For each index, the first matching index at or after it (or Infinity). */
+function nextMatches(matches: boolean[]): number[] {
+  const next = new Array<number>(matches.length);
+  let upcoming = Number.POSITIVE_INFINITY;
+  for (let index = matches.length - 1; index >= 0; index--) {
+    if (matches[index]) upcoming = index;
+    next[index] = upcoming;
+  }
+  return next;
+}
+
+/**
+ * Upper-bounds token Jaccard from bitmaps: a bit set on only one side proves at least one token is
+ * missing from the other, so a pair rejected here can never reach the duplicate threshold.
+ */
+function mayBeSemanticDuplicate(
+  left: WindowProposal,
+  right: WindowProposal,
+  signatures: Int32Array
+): boolean {
+  let onlyLeft = 0;
+  let onlyRight = 0;
+  for (let word = 0; word < SIGNATURE_WORDS; word++) {
+    const a = signatures[left.signature + word]!;
+    const b = signatures[right.signature + word]!;
+    onlyLeft += bitCount(a & ~b);
+    onlyRight += bitCount(b & ~a);
+    const shared = Math.min(left.tokenCount - onlyLeft, right.tokenCount - onlyRight);
+    if (tokenJaccard(left.tokenCount, right.tokenCount, shared) < SEMANTIC_DUPLICATE_JACCARD) return false;
+  }
+  return true;
+}
+
+function tokenJaccard(leftSize: number, rightSize: number, intersection: number): number {
+  const union = leftSize + rightSize - intersection;
+  return union ? intersection / union : 0;
+}
+
+function bitCount(value: number): number {
+  value -= (value >>> 1) & 0x55555555;
+  value = (value & 0x33333333) + ((value >>> 2) & 0x33333333);
+  return Math.imul((value + (value >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
 
 function candidateFromSegments(
@@ -231,7 +400,7 @@ function clusterProposals(proposals: ClipCandidate[]): number[][] {
     const cluster = clusters.find((candidateIndexes) => {
       const representative = proposals[candidateIndexes[0]!]!;
       return intersectionRatio(representative, proposal) > 0.35
-        || jaccard(representative.transcript, proposal.transcript) >= 0.88;
+        || jaccard(representative.transcript, proposal.transcript) >= SEMANTIC_DUPLICATE_JACCARD;
     });
     if (cluster) cluster.push(index);
     else clusters.push([index]);
@@ -239,15 +408,21 @@ function clusterProposals(proposals: ClipCandidate[]): number[][] {
   return clusters;
 }
 
-export function compareCandidates(a: ClipCandidate, b: ClipCandidate): number {
+function compareRanking(
+  a: Pick<ClipCandidate, "score" | "scores" | "startMs" | "endMs">,
+  b: Pick<ClipCandidate, "score" | "scores" | "startMs" | "endMs">
+): number {
   if (a.score !== b.score) return b.score - a.score;
   for (const component of componentOrder) {
     if (a.scores[component] !== b.scores[component]) {
       return b.scores[component] - a.scores[component];
     }
   }
-  return a.startMs - b.startMs
-    || a.endMs - b.endMs
+  return a.startMs - b.startMs || a.endMs - b.endMs;
+}
+
+export function compareCandidates(a: ClipCandidate, b: ClipCandidate): number {
+  return compareRanking(a, b)
     || lexicalCompare(normalizedTranscript(a.transcript), normalizedTranscript(b.transcript))
     || lexicalCompare(a.id, b.id);
 }
@@ -259,13 +434,13 @@ function aggregateScore(scores: ClipCandidate["scores"]): number {
   ));
 }
 
-function passesQuality(candidate: ClipCandidate): boolean {
+function passesQuality(candidate: Pick<ClipCandidate, "score" | "scores">): boolean {
   return candidate.score >= CANDIDATE_SCORE_FLOOR
     && candidate.scores.coherence >= CANDIDATE_COHERENCE_FLOOR
     && candidate.scores.independence >= CANDIDATE_INDEPENDENCE_FLOOR;
 }
 
-function duplicateGroupFor(candidates: ClipCandidate[]): string {
+function duplicateGroupFor(candidates: Array<Pick<ClipCandidate, "transcript">>): string {
   const content = [...new Set(candidates.map((candidate) =>
     normalizedTranscript(candidate.transcript)
   ))].sort().join("|");
@@ -308,7 +483,7 @@ export function candidatesConflict(
   right: Pick<ClipCandidate, "startMs" | "endMs" | "transcript">
 ): boolean {
   return intersectionRatio(left, right) > 0.35
-    || jaccard(left.transcript, right.transcript) >= 0.88;
+    || jaccard(left.transcript, right.transcript) >= SEMANTIC_DUPLICATE_JACCARD;
 }
 
 function normalizedTokens(text: string): string[] {
