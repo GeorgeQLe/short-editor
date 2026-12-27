@@ -72,6 +72,95 @@ describe("media inventory", () => {
     expect([original, symlink, hardLink, copy].map(snapshot)).toEqual(before);
   });
 
+  it("rejects different bytes at an imported path and accepts them under a new name", async () => {
+    const fixture = createFixture();
+    const reason = "The file at this path changed after it was imported; restore the original, " +
+      "or import the new version under a different file name";
+    const original = Buffer.alloc(256 * 1024, 7);
+    const source = fixture.media("episode.mp4", original);
+    const episode = (await fixture.service.importPaths([source])).imported[0]!;
+    await fixture.service.hashEpisode(episode.id);
+    const stored = fixture.repository.getEpisode(episode.id);
+
+    // Same size, and different only between the regions sampled by the quick fingerprint.
+    const sameSamples = Buffer.from(original);
+    sameSamples[70_000] = 8;
+    for (const [index, bytes] of [Buffer.from("shorter"), Buffer.alloc(original.length, 9), sameSamples].entries()) {
+      writeFileSync(source, bytes);
+      const later = new Date(Date.now() + (index + 1) * 60_000);
+      utimesSync(source, later, later);
+      const result = await fixture.service.importPaths([source]);
+      expect(result.duplicates).toEqual([]);
+      expect(result.rejected).toEqual([{ path: source, code: "VALIDATION_ERROR", reason }]);
+      await expect(fixture.service.hashEpisode(episode.id)).rejects.toThrow(reason);
+      expect(fixture.repository.getEpisode(episode.id)).toEqual(stored);
+    }
+    const renamed = fixture.media("episode-v2.mp4", sameSamples);
+    expect((await fixture.service.importPaths([renamed])).imported).toHaveLength(1);
+  });
+
+  it("rejects a same-sample replacement before the original hash is available", async () => {
+    const fixture = createFixture();
+    const original = Buffer.alloc(256 * 1024, 7);
+    const source = fixture.media("pending.mp4", original);
+    const episode = (await fixture.service.importPaths([source])).imported[0]!;
+    expect(episode.contentHash).toBeNull();
+
+    const replacement = Buffer.from(original);
+    replacement[70_000] = 8;
+    writeFileSync(source, replacement);
+    const later = new Date(episode.modifiedAtMs + 60_000);
+    utimesSync(source, later, later);
+    expect(await quickFingerprint(source, replacement.length)).toBe(episode.fingerprint);
+
+    const result = await fixture.service.importPaths([source]);
+    expect(result.duplicates).toEqual([]);
+    expect(result.rejected).toEqual([{
+      path: source, code: "VALIDATION_ERROR",
+      reason: expect.stringContaining("before its original contents could be verified")
+    }]);
+    expect(fixture.repository.getEpisode(episode.id)).toEqual(episode);
+
+    const renamed = fixture.media("pending-v2.mp4", replacement);
+    expect((await fixture.service.importPaths([renamed])).imported).toHaveLength(1);
+    expect(fixture.repository.getEpisode(episode.id)).toEqual(episode);
+  });
+
+  it("does not let a delayed hash job adopt a replacement as the original", async () => {
+    const fixture = createFixture();
+    const bytes = Buffer.from("initial source");
+    const source = fixture.media("queued.mp4", bytes);
+    const importedAt = new Date("2030-01-01T00:00:00.000Z");
+    utimesSync(source, importedAt, importedAt);
+    const episode = (await fixture.service.importPaths([source])).imported[0]!;
+    writeFileSync(source, Buffer.from("changed source"));
+    const later = new Date(importedAt.getTime() + 60_000);
+    utimesSync(source, later, later);
+
+    await expect(fixture.service.hashEpisode(episode.id)).rejects.toThrow(
+      "before its original contents could be verified"
+    );
+    expect(fixture.repository.getEpisode(episode.id)).toEqual(episode);
+
+    writeFileSync(source, bytes);
+    utimesSync(source, importedAt, importedAt);
+    expect(await fixture.service.hashEpisode(episode.id)).toBe(sha256(bytes));
+  });
+
+  it("refreshes the stored timestamp when an imported file is only touched", async () => {
+    const fixture = createFixture();
+    const source = fixture.media("touched.mp4");
+    const episode = (await fixture.service.importPaths([source])).imported[0]!;
+    await fixture.service.hashEpisode(episode.id);
+    const later = new Date("2031-02-03T04:05:06.000Z");
+    utimesSync(source, later, later);
+
+    const result = await fixture.service.importPaths([source]);
+    expect(result.duplicates).toEqual([expect.objectContaining({
+      id: episode.id, modifiedAtMs: later.getTime(), fingerprint: episode.fingerprint
+    })]);
+  });
+
   it("uses full hashes when size and sampled regions collide", async () => {
     const fixture = createFixture();
     const firstBytes = Buffer.alloc(256 * 1024, 7);

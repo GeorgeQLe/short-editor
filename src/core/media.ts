@@ -239,10 +239,17 @@ export class MediaService {
       this.repository.markEpisodeSourceMissing(episodeId);
       throw new AppError("SOURCE_MISSING", "Source media is missing", 409);
     }
+    // A queued job may start after the file at the imported path was replaced.
+    if (episode.contentHash === null && !matchesImportedState(episode, before)) {
+      throw changedSourceError(episode);
+    }
     const digest = await hashFile(episode.sourcePath);
     const after = await stat(episode.sourcePath);
     if (!sameFileState(before, after)) {
       throw new AppError("VALIDATION_ERROR", "Source changed while it was being inspected", 422);
+    }
+    if (episode.contentHash !== null && digest !== episode.contentHash) {
+      throw changedSourceError(episode);
     }
     this.repository.updateEpisodeMedia(episodeId, { contentHash: digest });
     return digest;
@@ -291,6 +298,7 @@ export class MediaService {
 
     const byPath = ignoreKnownPath ? undefined : this.repository.findEpisodeByCanonicalPath(canonicalPath);
     if (byPath) {
+      await this.verifyKnownSource(byPath, sourcePath, before);
       return {
         submittedPath: input, sourcePath, canonicalPath, fileSize: before.size,
         modifiedAtMs: Math.round(before.mtimeMs), fingerprint: byPath.fingerprint,
@@ -310,6 +318,28 @@ export class MediaService {
       submittedPath: input, sourcePath, canonicalPath, fileSize: before.size,
       modifiedAtMs: Math.round(before.mtimeMs), fingerprint, probe, contentHash: null
     };
+  }
+
+  /**
+   * Transcripts, candidates, and Shorts are timed against the imported bytes, so different bytes at a
+   * known path must not be reported as the existing Episode. A changed timestamp alone is accepted
+   * once the full content hash still matches.
+   */
+  private async verifyKnownSource(
+    episode: Episode,
+    sourcePath: string,
+    state: { size: number; mtimeMs: number }
+  ): Promise<void> {
+    if (matchesImportedState(episode, state)) return;
+    const modifiedAtMs = Math.round(state.mtimeMs);
+    // Matching sparse samples cannot prove the original bytes are still present.
+    if (episode.contentHash === null ||
+        state.size !== episode.fileSize ||
+        await quickFingerprint(sourcePath, state.size) !== episode.fingerprint ||
+        await hashStableFile(sourcePath, state.size, modifiedAtMs) !== episode.contentHash) {
+      throw changedSourceError(episode);
+    }
+    this.repository.updateEpisodeMedia(episode.id, { modifiedAtMs });
   }
 
   private async finalizeIdentity(source: InspectedSource) {
@@ -503,6 +533,19 @@ async function hashStableFile(path: string, expectedSize: number, expectedModifi
     throw new AppError("VALIDATION_ERROR", "Source changed while it was being inspected", 422);
   }
   return digest;
+}
+
+function matchesImportedState(episode: Episode, state: { size: number; mtimeMs: number }): boolean {
+  return state.size === episode.fileSize && Math.round(state.mtimeMs) === episode.modifiedAtMs;
+}
+
+function changedSourceError(episode: Episode): AppError {
+  const reason = episode.contentHash === null
+    ? "The file changed before its original contents could be verified. Restore the original file " +
+      "with its original modification time or import this version under a different file name"
+    : "The file at this path changed after it was imported; restore the original, " +
+      "or import the new version under a different file name";
+  return new AppError("VALIDATION_ERROR", reason, 422);
 }
 
 function sameFileState(before: { size: number; mtimeMs: number }, after: { size: number; mtimeMs: number }): boolean {

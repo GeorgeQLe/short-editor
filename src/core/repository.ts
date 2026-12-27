@@ -200,7 +200,8 @@ export class Repository {
   }
 
   updateEpisodeMedia(id: string, media: Partial<Pick<Episode,
-    "contentHash" | "durationMs" | "width" | "height" | "videoCodec" | "audioCodec" | "status" | "missing">>): void {
+    "contentHash" | "modifiedAtMs" | "durationMs" | "width" | "height" | "videoCodec" | "audioCodec" | "status" |
+    "missing">>): void {
     if (media.status !== undefined) {
       const current = this.getEpisode(id);
       assertEpisodeTransition(current.status, media.status);
@@ -208,7 +209,7 @@ export class Repository {
     const fields: Record<string, unknown> = { id, updatedAt: new Date().toISOString() };
     const clauses: string[] = [];
     const names: Record<string, string> = {
-      contentHash: "content_hash", durationMs: "duration_ms", width: "width", height: "height",
+      contentHash: "content_hash", modifiedAtMs: "modified_at_ms", durationMs: "duration_ms", width: "width", height: "height",
       videoCodec: "video_codec", audioCodec: "audio_codec", status: "status", missing: "missing"
     };
     Object.entries(media).forEach(([key, value]) => {
