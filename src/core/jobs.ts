@@ -57,7 +57,7 @@ export class JobQueue {
       ORDER BY created_at LIMIT 1
     `).get(request.type, request.entityId ?? null, request.entityId ?? null) as
       { id: string } | undefined;
-    if (existing) return this.list().find((job) => job.id === existing.id)!;
+    if (existing) return this.repository.getJob(existing.id)!;
     return this.enqueue(request);
   }
 
@@ -108,7 +108,7 @@ export class JobQueue {
         }
       }
     }).immediate();
-    return this.repository.listJobs().find((job) => job.id === id)!;
+    return this.repository.getJob(id)!;
   }
 
   recover(): number {
@@ -144,7 +144,7 @@ export class JobQueue {
       this.repository.db.prepare(`
         UPDATE jobs SET state='running',stage='starting',attempts=attempts+1,updated_at=? WHERE id=?
       `).run(now, row.id);
-      return { job: this.repository.listJobs().find((job) => job.id === row.id)!, payload };
+      return { job: this.repository.getJob(row.id)!, payload };
     })();
   }
 

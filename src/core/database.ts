@@ -714,6 +714,16 @@ const migrations: readonly Migration[] = [
       );
       CREATE INDEX short_workflows_state_updated_idx ON short_workflows(state,updated_at);
     `)
+  },
+  {
+    version: 21,
+    name: "library and job listing indexes",
+    up: (db) => db.exec(`
+      CREATE INDEX short_projects_episode_idx ON short_projects(episode_id);
+      CREATE INDEX schedule_entries_episode_idx ON schedule_entries(episode_id);
+      CREATE INDEX renders_short_state_idx ON renders(short_id,state);
+      CREATE INDEX jobs_created_idx ON jobs(created_at DESC,id);
+    `)
   }
 ];
 

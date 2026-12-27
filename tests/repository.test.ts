@@ -63,6 +63,33 @@ describe("repository revisions and recovery", () => {
     }
   });
 
+  it("pages jobs in list order, including jobs created in the same millisecond", () => {
+    const repository = setup();
+    for (let index = 0; index < 25; index++) {
+      const createdAt = `2026-07-27T12:00:00.00${Math.floor(index / 4)}Z`;
+      repository.insertJob({
+        id: crypto.randomUUID(), type: "hash", entityId: null, state: "succeeded",
+        progress: 1, provider: null, stage: "complete", attempts: 1,
+        cancelRequested: false, errorCode: null, errorMessage: null, payloadReference: null,
+        createdAt, updatedAt: createdAt
+      }, {});
+    }
+    const expected = repository.listJobs();
+    for (const size of [1, 3, 25, 40]) {
+      const walked: typeof expected = [];
+      for (;;) {
+        const page = repository.listJobsPage(size, walked.at(-1)?.id)!;
+        if (!page.length) break;
+        expect(page.length).toBeLessThanOrEqual(size);
+        walked.push(...page);
+      }
+      expect(walked).toEqual(expected);
+    }
+    expect(repository.getJob(expected[7]!.id)).toEqual(expected[7]);
+    expect(repository.getJob("missing")).toBeUndefined();
+    expect(repository.listJobsPage(10, "missing")).toBeUndefined();
+  });
+
   it("requeues interrupted work after restart", () => {
     const repository = setup();
     const now = new Date().toISOString();

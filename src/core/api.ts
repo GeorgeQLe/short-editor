@@ -256,7 +256,9 @@ const routes: readonly RouteDefinition[] = [
   }),
   route("jobs.list", "GET", "/v1/jobs", {}, (service, req) => {
     const input = query(pagingQuery, req);
-    return paginate(service.listJobs(), input, "jobs.list", {});
+    const rows = service.listJobsPage(input.limit + 1, cursorId(input.cursor, "jobs.list", {}));
+    if (!rows) throw invalidCursor();
+    return pageOf(rows.slice(0, input.limit), rows.length > input.limit, "jobs.list", {});
   }),
   route("jobs.cancel", "POST", "/v1/jobs/:id/cancel", {}, (service, req) => {
     body(emptyBody, req);
@@ -517,17 +519,35 @@ function paginate<T extends { id: string }>(
   filters: Record<string, unknown>
 ): { items: T[]; nextCursor: string | null } {
   let start = 0;
-  if (request.cursor) {
-    const decoded = decodeCursor(request.cursor);
-    if (decoded.operationId !== operationId || stableJson(decoded.filters) !== stableJson(filters)) {
-      throw invalidCursor();
-    }
-    const index = items.findIndex((item) => item.id === decoded.lastId);
+  const lastId = cursorId(request.cursor, operationId, filters);
+  if (lastId !== undefined) {
+    const index = items.findIndex((item) => item.id === lastId);
     if (index < 0) throw invalidCursor();
     start = index + 1;
   }
   const pageItems = items.slice(start, start + request.limit);
-  const hasMore = start + pageItems.length < items.length;
+  return pageOf(pageItems, start + pageItems.length < items.length, operationId, filters);
+}
+
+function cursorId(
+  cursor: string | undefined,
+  operationId: string,
+  filters: Record<string, unknown>
+): string | undefined {
+  if (!cursor) return undefined;
+  const decoded = decodeCursor(cursor);
+  if (decoded.operationId !== operationId || stableJson(decoded.filters) !== stableJson(filters)) {
+    throw invalidCursor();
+  }
+  return decoded.lastId;
+}
+
+function pageOf<T extends { id: string }>(
+  pageItems: T[],
+  hasMore: boolean,
+  operationId: string,
+  filters: Record<string, unknown>
+): { items: T[]; nextCursor: string | null } {
   return {
     items: pageItems,
     nextCursor: hasMore
