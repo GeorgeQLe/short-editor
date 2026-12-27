@@ -138,6 +138,7 @@ export class CoreService {
     return result;
   }
   listJobs() { return this.jobs.list(); }
+  listJobsPage(limit: number, afterId?: string) { return this.repository.listJobsPage(limit, afterId); }
   cancelJob(id: string) { return this.jobs.cancel(id); }
   listWatchedFolders() {
     return this.watchedFolders?.list() ?? this.repository.listWatchedFolders();

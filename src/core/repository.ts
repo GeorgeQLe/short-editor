@@ -2072,6 +2072,27 @@ export class Repository {
     return (this.db.prepare("SELECT * FROM jobs ORDER BY created_at DESC,id").all() as Row[]).map(mapJob);
   }
 
+  getJob(id: string): Job | undefined {
+    const row = this.db.prepare("SELECT * FROM jobs WHERE id=?").get(id) as Row | undefined;
+    return row ? mapJob(row) : undefined;
+  }
+
+  /** One page of listJobs() order; returns undefined when the cursor job no longer exists. */
+  listJobsPage(limit: number, afterId?: string): Job[] | undefined {
+    if (afterId === undefined) {
+      return (this.db.prepare(
+        "SELECT * FROM jobs ORDER BY created_at DESC,id LIMIT ?"
+      ).all(limit) as Row[]).map(mapJob);
+    }
+    const after = this.db.prepare("SELECT created_at FROM jobs WHERE id=?").get(afterId) as
+      { created_at: string } | undefined;
+    if (!after) return undefined;
+    return (this.db.prepare(`
+      SELECT * FROM jobs WHERE created_at<=@createdAt AND (created_at<@createdAt OR id>@id)
+      ORDER BY created_at DESC,id LIMIT @limit
+    `).all({ createdAt: after.created_at, id: afterId, limit }) as Row[]).map(mapJob);
+  }
+
   reconcileRenderArtifacts(): number {
     const now = new Date().toISOString();
     return this.transaction(() => {

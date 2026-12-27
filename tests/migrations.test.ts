@@ -173,6 +173,37 @@ describe("database migrations", () => {
     ).get(CURRENT_SCHEMA_VERSION + 1)).toBeUndefined();
   });
 
+  it("adds the listing indexes to a version 20 database, which version 20 builds then refuse to open", () => {
+    const db = new Database(":memory:");
+    databases.push(db);
+    migrateDatabase(db, databaseMigrations.slice(0, 20));
+    const insert = db.prepare(`
+      INSERT INTO jobs(id,type,state,stage,payload_json,created_at,updated_at)
+      VALUES(?,'hash','queued','queued','{}',?,?)
+    `);
+    const ids = Array.from({ length: 3 }, () => randomUUID());
+    for (const [index, id] of ids.entries()) {
+      const createdAt = `2026-07-27T12:00:0${index}.000Z`;
+      insert.run(id, createdAt, createdAt);
+    }
+    migrateDatabase(db, databaseMigrations.slice(0, 21));
+
+    expect(db.prepare("SELECT id FROM jobs ORDER BY created_at").pluck().all()).toEqual(ids);
+    const plan = (sql: string) =>
+      (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[])
+        .map(({ detail }) => detail).join("\n");
+    expect(plan("SELECT * FROM jobs ORDER BY created_at DESC,id LIMIT 100"))
+      .toBe("SCAN jobs USING INDEX jobs_created_idx");
+    expect(plan("SELECT COUNT(*) FROM short_projects WHERE episode_id='x'"))
+      .toContain("short_projects_episode_idx");
+    expect(plan("SELECT COUNT(*) FROM schedule_entries WHERE episode_id='x'"))
+      .toContain("schedule_entries_episode_idx");
+    expect(plan("SELECT COUNT(*) FROM renders WHERE short_id='x' AND state='succeeded'"))
+      .toContain("renders_short_state_idx");
+    expect(() => migrateDatabase(db, databaseMigrations.slice(0, 20)))
+      .toThrow("Database schema version 21 is newer than this application supports");
+  });
+
   it("preserves legacy schedule rules with unknown timezone database diagnostics", () => {
     const db = new Database(":memory:");
     databases.push(db);

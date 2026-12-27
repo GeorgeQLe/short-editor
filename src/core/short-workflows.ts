@@ -125,7 +125,7 @@ export class ShortWorkflowService {
     }
     for (const jobId of [workflow.analysisJobId, workflow.renderJobId]) {
       if (!jobId) continue;
-      const job = this.core.listJobs().find(({ id: candidate }) => candidate === jobId);
+      const job = this.repository.getJob(jobId);
       if (job?.state === "queued" || job?.state === "running") this.core.cancelJob(jobId);
     }
     this.update(id, expectedRevision, {
@@ -223,7 +223,7 @@ export class ShortWorkflowService {
         continue;
       }
       if (workflow.state === "analyzing") {
-        const job = this.core.listJobs().find(({ id: jobId }) => jobId === workflow.analysisJobId);
+        const job = this.repository.getJob(workflow.analysisJobId ?? "");
         if (!job) throw new AppError("INTERNAL_ERROR", "Persisted analysis job is missing", 500);
         if (job.state === "failed") throw new AppError(
           (job.errorCode ?? "DEPENDENCY_UNAVAILABLE") as never,
@@ -365,7 +365,7 @@ export class ShortWorkflowService {
       }
       if (workflow.state === "rendering") {
         const render = this.repository.getRender(workflow.renderId!);
-        const job = this.core.listJobs().find(({ id: jobId }) => jobId === workflow.renderJobId);
+        const job = this.repository.getJob(workflow.renderJobId ?? "");
         if (render.state === "failed" || render.state === "stale") {
           throw new AppError("DEPENDENCY_UNAVAILABLE", render.error?.message ?? "Render failed", 503, undefined, true);
         }
