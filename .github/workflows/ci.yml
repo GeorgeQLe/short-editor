@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install FFmpeg for the render tests
+        run: brew install ffmpeg
+      - run: npm ci
+      - name: Test
+        run: npm test -- --maxWorkers=3
+      - name: Type-check and build
+        run: npm run build
+      - name: Generated API and MCP inventories are current
+        run: |
+          npm run generate:release-interfaces
+          git diff --exit-code -- docs
+
+  hosted:
+    name: Hosted (PostgreSQL and Cloudflare)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Type-check and unit tests
+        run: npm run verify:saas
+      - name: Cloudflare Worker tests
+        run: npm run test:cloudflare
+      - name: Start PostgreSQL
+        run: docker compose up --detach --wait postgres
+      - name: PostgreSQL integration tests
+        run: npm run test:saas:integration
